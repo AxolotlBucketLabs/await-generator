@@ -1,0 +1,17 @@
+name: DevTools
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-virion:
+    uses: AxolotlBucketLabs/DevTools/.github/workflows/build-virion.yml@latest
+    with:
+      project: await-generator
+      php-version: '8.4'
