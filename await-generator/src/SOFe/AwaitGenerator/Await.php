@@ -32,9 +32,12 @@ use ReflectionGenerator;
 use Throwable;
 use function array_merge;
 use function assert;
+use function class_implements;
+use function class_parents;
 use function count;
-use function is_a;
+use function get_class;
 use function is_callable;
+use function strcasecmp;
 
 /**
  * @template T
@@ -630,12 +633,26 @@ class Await extends PromiseState{
 
 		parent::reject($throwable);
 		foreach($this->catches as $class => $onError){
-			if($class === "" || is_a($throwable, $class)){
+			if($class === "" || self::matchesThrowable($throwable, $class)){
 				$onError($throwable);
 				return;
 			}
 		}
 		throw new AwaitException("Unhandled async exception: {$throwable->getMessage()}", 0, $throwable);
+	}
+
+	private static function matchesThrowable(Throwable $throwable, string $class) : bool{
+		$types = array_merge(
+			[get_class($throwable)],
+			array_values(class_parents($throwable) ?: []),
+			array_values(class_implements($throwable) ?: [])
+		);
+		foreach($types as $type){
+			if(strcasecmp($class, $type) === 0){
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private function detach() : void{
