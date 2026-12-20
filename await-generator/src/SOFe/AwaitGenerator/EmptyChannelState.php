@@ -22,9 +22,6 @@ declare(strict_types=1);
 
 namespace SOFe\AwaitGenerator;
 
-/**
- * @template T
- * @internal
- */
+/** @internal */
 final class EmptyChannelState{
 }

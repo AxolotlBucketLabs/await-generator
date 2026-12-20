@@ -22,16 +22,18 @@ declare(strict_types=1);
 
 namespace SOFe\AwaitGenerator;
 
+use Closure;
+use Generator;
 use function array_shift;
 use function count;
 use function spl_object_hash;
-use Generator;
 
 /**
  * A channel allows coroutines to communicate by sending and polling values in an FIFO stream.
  * @template T
  */
 final class Channel{
+	/** @var EmptyChannelState|SendingChannelState<T>|ReceivingChannelState<T> */
 	private EmptyChannelState|SendingChannelState|ReceivingChannelState $state;
 
 	public function __construct(){
@@ -43,11 +45,14 @@ final class Channel{
 	 * and wait until the value is received by the other side.
 	 *
 	 * @param T $value
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, void>
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, void>
 	 */
 	public function sendAndWait($value) : Generator{
 		if($this->state instanceof ReceivingChannelState){
 			$receiver = array_shift($this->state->queue);
+			if($receiver === null){
+				throw new AwaitException("Receiving channel state has no receivers");
+			}
 			if(count($this->state->queue) === 0){
 				$this->state = new EmptyChannelState;
 			}
@@ -66,18 +71,11 @@ final class Channel{
 			yield from Await::promise(function($resolve) use($value, &$key){
 				$key = $resolve;
 				// string key, so that array_shift does not renumber it
-				$this->state->queue[spl_object_hash($key)] = [$value, $resolve];
+				$this->enqueueSender(spl_object_hash($key), $value, $resolve);
 			});
 		} finally {
 			if($key !== null) {
-				if($this->state instanceof SendingChannelState) {
-					// our key may still exist in the channel state
-
-					unset($this->state->queue[spl_object_hash($key)]);
-					if(count($this->state->queue) === 0) {
-						$this->state = new EmptyChannelState;
-					}
-				}
+				$this->removeSender(spl_object_hash($key));
 				// else, state already changed means our key has been shifted already.
 			}
 		}
@@ -105,6 +103,9 @@ final class Channel{
 	public function trySend($value) : bool {
 		if($this->state instanceof ReceivingChannelState) {
 			$receiver = array_shift($this->state->queue);
+			if($receiver === null){
+				throw new AwaitException("Receiving channel state has no receivers");
+			}
 			if(count($this->state->queue) === 0){
 				$this->state = new EmptyChannelState;
 			}
@@ -119,11 +120,15 @@ final class Channel{
 	 * Receive a value from the channel.
 	 * Waits for a sender if there is currently no sender waiting.
 	 *
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, T>
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, T>
 	 */
 	public function receive() : Generator{
 		if($this->state instanceof SendingChannelState){
-			[$value, $sender] = array_shift($this->state->queue);
+			$senderEntry = array_shift($this->state->queue);
+			if($senderEntry === null){
+				throw new AwaitException("Sending channel state has no senders");
+			}
+			[$value, $sender] = $senderEntry;
 			if(count($this->state->queue) === 0){
 				$this->state = new EmptyChannelState;
 			}
@@ -142,18 +147,11 @@ final class Channel{
 			return yield from Await::promise(function($resolve) use(&$key){
 				$key = $resolve;
 				// string key, so that array_shift does not renumber it
-				$this->state->queue[spl_object_hash($key)] = $resolve;
+				$this->enqueueReceiver(spl_object_hash($key), $resolve);
 			});
 		} finally {
 			if($key !== null) {
-				if($this->state instanceof ReceivingChannelState) {
-					// our key may still exist in the channel state
-
-					unset($this->state->queue[spl_object_hash($key)]);
-					if(count($this->state->queue) === 0) {
-						$this->state = new EmptyChannelState;
-					}
-				}
+				$this->removeReceiver(spl_object_hash($key));
 				// else, state already changed means our key has been shifted already.
 			}
 		}
@@ -170,7 +168,11 @@ final class Channel{
 	 */
 	public function tryReceiveOr($default) {
 		if($this->state instanceof SendingChannelState) {
-			[$value, $sender] = array_shift($this->state->queue);
+			$senderEntry = array_shift($this->state->queue);
+			if($senderEntry === null){
+				throw new AwaitException("Sending channel state has no senders");
+			}
+			[$value, $sender] = $senderEntry;
 			if(count($this->state->queue) === 0){
 				$this->state = new EmptyChannelState;
 			}
@@ -195,5 +197,44 @@ final class Channel{
 		}
 
 		return 0;
+	}
+
+	/**
+	 * @param T $value
+	 * @param Closure(): void $resolve
+	 */
+	private function enqueueSender(string $key, $value, Closure $resolve) : void{
+		if(!$this->state instanceof SendingChannelState){
+			throw new AwaitException("Channel state changed while adding a sender");
+		}
+		$this->state->queue[$key] = [$value, $resolve];
+	}
+
+	/** @param Closure(T): void $resolve */
+	private function enqueueReceiver(string $key, Closure $resolve) : void{
+		if(!$this->state instanceof ReceivingChannelState){
+			throw new AwaitException("Channel state changed while adding a receiver");
+		}
+		$this->state->queue[$key] = $resolve;
+	}
+
+	private function removeSender(string $key) : void{
+		if(!$this->state instanceof SendingChannelState){
+			return;
+		}
+		unset($this->state->queue[$key]);
+		if(count($this->state->queue) === 0){
+			$this->state = new EmptyChannelState;
+		}
+	}
+
+	private function removeReceiver(string $key) : void{
+		if(!$this->state instanceof ReceivingChannelState){
+			return;
+		}
+		unset($this->state->queue[$key]);
+		if(count($this->state->queue) === 0){
+			$this->state = new EmptyChannelState;
+		}
 	}
 }

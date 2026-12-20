@@ -58,7 +58,7 @@ class Await extends PromiseState{
 
 	/**
 	 * @var Generator
-	 * @phpstan-var Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator>, mixed, T>
+	 * @phpstan-var Generator<mixed, mixed, mixed, T>
 	 * */
 	private $generator;
 	/**
@@ -78,52 +78,57 @@ class Await extends PromiseState{
 	/** @var AwaitChild<T>|null */
 	private $lastResolveUnrejected = null;
 	/**
-	 * @var string|string[]|null
-	 * @phpstan-var Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>|null
+	 * @var mixed
 	 */
 	private $current = null;
 
-	protected final function __construct(){
+	/**
+	 * @phpstan-param Generator<mixed, mixed, mixed, T> $generator
+	 * @phpstan-param (callable(T): void)|null $onComplete
+	 * @phpstan-param array<string, callable(Throwable): void>|callable(Throwable): void $catches
+	 */
+	protected final function __construct(Generator $generator, ?callable $onComplete, array|callable $catches){
+		$this->generator = $generator;
+		$this->onComplete = $onComplete;
+		if(is_callable($catches)){
+			$this->catches = ["" => $catches];
+		}else{
+			$this->catches = $catches;
+		}
 	}
 
 	/**
 	 * Converts a `Function<AwaitGenerator>` to a VoidCallback
 	 *
+	 * @template U
 	 * @param callable            $closure
-	 * @phpstan-param callable(): Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, T> $closure
+	 * @phpstan-param callable(): Generator<mixed, mixed, mixed, U> $closure
 	 * @param callable|null       $onComplete
-	 * @phpstan-param (callable(T): void)|null $onComplete This argument has been deprecated. Append the call to the generator closure instead.
-	 * @param callable[]|callable $catches This argument has been deprecated. Use a try-catch block in the generator closure instead.
+	 * @phpstan-param (callable(U): void)|null $onComplete This argument has been deprecated. Append the call to the generator closure instead.
+	 * @param array<string, callable(Throwable): void>|callable $catches This argument has been deprecated. Use a try-catch block in the generator closure instead.
 	 * @phpstan-param array<string, callable(Throwable): void>|callable(Throwable): void $catches
 	 *
-	 * @return Await<T>
+	 * @return Await<U>
 	 */
-	public static function f2c(callable $closure, ?callable $onComplete = null, $catches = []) : Await{
+	public static function f2c(callable $closure, ?callable $onComplete = null, array|callable $catches = []) : Await{
 		return self::g2c($closure(), $onComplete, $catches);
 	}
 
 	/**
 	 * Converts an AwaitGenerator to a VoidCallback
 	 *
+	 * @template U
 	 * @param Generator           $generator
-	 * @phpstan-param Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, T> $generator
+	 * @phpstan-param Generator<mixed, mixed, mixed, U> $generator
 	 * @param callable|null       $onComplete
-	 * @phpstan-param (callable(T): void)|null $onComplete This argument has been deprecated. Append the call to the generator closure instead.
-	 * @param callable[]|callable $catches This argument has been deprecated. Use a try-catch block in the generator instead.
+	 * @phpstan-param (callable(U): void)|null $onComplete This argument has been deprecated. Append the call to the generator closure instead.
+	 * @param array<string, callable(Throwable): void>|callable $catches This argument has been deprecated. Use a try-catch block in the generator instead.
 	 * @phpstan-param array<string, callable(Throwable): void>|callable(Throwable): void $catches
 	 *
-	 * @return Await<T>
+	 * @return Await<U>
 	 */
-	public static function g2c(Generator $generator, ?callable $onComplete = null, $catches = []) : Await{
-		/** @var Await<T> $await */
-		$await = new Await();
-		$await->generator = $generator;
-		$await->onComplete = $onComplete;
-		if(is_callable($catches)){
-			$await->catches = ["" => $catches];
-		}else{
-			$await->catches = $catches;
-		}
+	public static function g2c(Generator $generator, ?callable $onComplete = null, array|callable $catches = []) : Await{
+		$await = new Await($generator, $onComplete, $catches);
 		$executor = [$generator, "rewind"];
 		while($executor !== null){
 			$executor = $await->wakeup($executor);
@@ -138,8 +143,8 @@ class Await extends PromiseState{
 	 * Throws exception as soon as any of the generators throws an exception.
 	 *
 	 * @template U
-	 * @param Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, U>[] $generators
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, U[]>
+	 * @param Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, U>[] $generators
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, U[]>
 	 */
 	public static function all(array $generators) : Generator{
 		if(count($generators) === 0){
@@ -149,13 +154,26 @@ class Await extends PromiseState{
 		foreach($generators as $k => $generator){
 			$resolve = yield;
 			$reject = yield self::REJECT;
+			if(!$resolve instanceof Closure || !$reject instanceof Closure){
+				throw new AwaitException("Await callbacks were not closures");
+			}
 			self::g2c($generator, static function($result) use($k, $resolve) : void{
 				$resolve([$k, $result]);
 			}, $reject);
 		}
 		$all = yield self::ALL;
+		if(!is_array($all)){
+			throw new AwaitException("Await::ALL did not produce an array");
+		}
 		$return = [];
-		foreach($all as [$k, $result]) {
+		foreach($all as $pair) {
+			if(!is_array($pair) || !array_key_exists(0, $pair) || !array_key_exists(1, $pair)){
+				throw new AwaitException("Await::ALL produced an invalid result pair");
+			}
+			[$k, $result] = $pair;
+			if(!is_int($k) && !is_string($k)){
+				throw new AwaitException("Await::ALL produced an invalid result key");
+			}
 			$return[$k] = $result;
 		}
 		return $return;
@@ -178,8 +196,8 @@ class Await extends PromiseState{
 	 *
 	 * @template K
 	 * @template U
-	 * @param array<K, Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, U>> $generators
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, array{K, U}>
+	 * @param array<K, Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, U>> $generators
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, array{K, U}>
 	 *
 	 * @deprecated `Await::race` does not clean up losing generators. Use `safeRace` instead.
 	 * @see Await::safeRace
@@ -194,24 +212,33 @@ class Await extends PromiseState{
 	 *
 	 * @template K
 	 * @template U
-	 * @param array<K, Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, U>> $generators
+	 * @param array<K, Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, U>> $generators
 	 * @param array<K, Await<U>> $awaits
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, array{K, U}>
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, array{K, U}>
 	 */
 	private static function raceWithAwaits(array $generators, array &$awaits) : Generator{
 		if(count($generators) === 0){
 			throw new AwaitException("Cannot race an empty array of generators");
 		}
 
+		$winner = null;
 		foreach($generators as $k => $generator){
 			$resolve = yield;
 			$reject = yield self::REJECT;
-			$awaits[$k] = self::g2c($generator, static function($result) use($k, $resolve) : void{
-				$resolve([$k, $result]);
-			}, $reject);
+			if(!$resolve instanceof Closure || !$reject instanceof Closure){
+				throw new AwaitException("Race callbacks were not closures");
+			}
+			$onResolve = /** @param U $result */ static function($result) use($k, $resolve, &$winner) : void{
+				$winner = [$k, $result];
+				$resolve($winner);
+			};
+			$awaits[$k] = self::g2c($generator, $onResolve, $reject);
 		}
-		[$k, $result] = yield self::RACE;
-		return [$k, $result];
+		yield self::RACE;
+		if($winner === null){
+			throw new AwaitException("Await::RACE completed without a winner");
+		}
+		return $winner;
 	}
 
 	/**
@@ -219,9 +246,9 @@ class Await extends PromiseState{
 	 * All other generators are either unstarted or suspending.
 	 *
 	 * @template K
-	 * @template U
-	 * @param array<K, Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, U>> $inputs
-	 * @return array{array<K, Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, U>>, Channel<null>}
+	 * @template U = mixed
+	 * @param array<K, Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, U>> $inputs
+	 * @return array{array<K, Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, U>>, Channel<null>}
 	 */
 	private static function raceSemaphore(array $inputs) : array{
 		$wrapped = [];
@@ -231,15 +258,12 @@ class Await extends PromiseState{
 		$ch->sendWithoutWait(null);
 
 		foreach($inputs as $k => $input){
-			/** @var Generator $input */
 			$wrapped[$k] = (function() use($input, $ch){
 				yield from $ch->receive();
 
-				$input->rewind();
-				if(!$input->valid()) {
+				if(!self::rewindIfValid($input)){
 					return $input->getReturn();
 				}
-
 				$ch->sendWithoutWait(null);
 				while($input->valid()) {
 					try {
@@ -256,6 +280,11 @@ class Await extends PromiseState{
 		return [$wrapped, $ch];
 	}
 
+	private static function rewindIfValid(Generator $generator) : bool{
+		$generator->rewind();
+		return $generator->valid();
+	}
+
 	/**
 	 * This function is similar to `Await::race`,
 	 * but additionally throws RaceLostException on the losing generators to allow cancellation.
@@ -267,8 +296,8 @@ class Await extends PromiseState{
 	 *
 	 * @template K
 	 * @template U
-	 * @param array<K, Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, U>> $generators
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, array{K, U}>
+	 * @param array<K, Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, U>> $generators
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, array{K, U}>
 	 */
 	public static function safeRace(array $generators) : Generator{
 		[$generators, $ch] = self::raceSemaphore($generators);
@@ -311,13 +340,16 @@ class Await extends PromiseState{
 	 * This *differs* from JavaScript Promise in that $closure is NOT executed
 	 * until it is yielded and processed by an Await runtime.
 	 *
-	 * @template U
+	 * @template U = mixed
 	 * @param Closure(Closure(U=): void, Closure(Throwable): void): void $closure
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, U>
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, U>
 	 */
 	public static function promise(Closure $closure) : Generator{
 		$resolve = yield Await::RESOLVE;
 		$reject = yield Await::REJECT;
+		if(!$resolve instanceof Closure || !$reject instanceof Closure){
+			throw new AwaitException("Promise callbacks were not closures");
+		}
 
 		$closure($resolve, $reject);
 		return yield Await::ONCE;
@@ -430,7 +462,6 @@ class Await extends PromiseState{
 						$this->generator->send($result);
 					};
 				}
-				assert($hasResult === 2);
 				return function() use ($result) : void{
 					$this->generator->throw($result);
 				};

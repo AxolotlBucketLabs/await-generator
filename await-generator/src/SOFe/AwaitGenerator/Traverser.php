@@ -40,15 +40,18 @@ final class Traverser{
 	public const VALUE = "traverse.value";
 	public const MAX_INTERRUPTS = 16;
 
-	/** @var Generator */
+	/** @var Generator<I, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>|Traverser::VALUE, mixed, mixed> */
 	private $inner;
 
+	/** @param Generator<I, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>|Traverser::VALUE, mixed, mixed> $inner */
 	public function __construct(Generator $inner){
 		$this->inner = $inner;
 	}
 
 	/**
-	 * @phpstan-param Closure(): Generator $closure
+	 * @template V = mixed
+	 * @phpstan-param Closure(): Generator<V, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>|Traverser::VALUE, mixed, mixed> $closure
+	 * @phpstan-return self<V>
 	 */
 	public static function fromClosure(Closure $closure) : self{
 		return new self($closure());
@@ -60,8 +63,8 @@ final class Traverser{
 	 *
 	 * Returns false if there are no more values.
 	 *
-	 * @param-out I $valueRef
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, bool>
+	 * @param-out mixed $valueRef
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>|Traverser::VALUE, mixed, bool>
 	 */
 	public function next(mixed &$valueRef) : Generator{
 		while($this->inner->valid()){
@@ -69,6 +72,9 @@ final class Traverser{
 			$v = $this->inner->current();
 
 			if($v === self::VALUE){
+				if(!is_int($k) && !is_string($k)){
+					throw new AwaitException("Traversal output key must be an integer or string");
+				}
 				$this->inner->next();
 				$valueRef = $k;
 				return true;
@@ -85,7 +91,7 @@ final class Traverser{
 	 * Asynchronously waits for all remaining values in the underlying iterator
 	 * and collects them into a linear array.
 	 *
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, list<I>>
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>|Traverser::VALUE, mixed, list<mixed>>
 	 */
 	public function collect() : Generator{
 		$array = [];
@@ -108,7 +114,7 @@ final class Traverser{
 	 *
 	 * All values iterated during interruption are discarded.
 	 *
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, ?Throwable>
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>|Traverser::VALUE, mixed, ?Throwable>
 	 */
 	public function interrupt(?Throwable $ex = null, int $attempts = self::MAX_INTERRUPTS) : Generator{
 		$ex = $ex ?? InterruptException::get();
@@ -139,7 +145,7 @@ final class Traverser{
 	 * ```
 	 * Then `$namespace1Traverser` and `$namespace2Traverser` are fully interchangeable wherever type check passes.
 	 *
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator|Traverser::VALUE, mixed, mixed>
+	 * @return Generator<I, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>|Traverser::VALUE, mixed, mixed>
 	 */
 	public function asGenerator() : Generator {
 		return $this->inner;

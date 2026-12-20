@@ -35,12 +35,13 @@ use Generator;
  * @template T
  */
 final class Loading{
-	/** @var list<Closure(): void>|null */
+	/** @var array<int, Closure(): void>|null */
 	private ?array $onLoaded = [];
-	private $value;
+	/** @var T */
+	private mixed $value;
 
 	/**
-	 * @param Closure(): Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, T> $loader
+	 * @param Closure(): Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, T> $loader
 	 */
 	public function __construct(Closure $loader){
 		Await::f2c(function() use($loader) {
@@ -72,7 +73,7 @@ final class Loading{
 	}
 
 	/**
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, T>
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, T>
 	 */
 	public function get() : Generator{
 		if($this->onLoaded !== null){

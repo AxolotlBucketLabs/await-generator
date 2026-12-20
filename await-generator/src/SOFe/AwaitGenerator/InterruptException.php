@@ -29,7 +29,7 @@ use Exception;
  * when `Traverser::interrupt()` is called.
  */
 final class InterruptException extends Exception{
-	private static $instance;
+	private static ?self $instance = null;
 
 	public static function get() : self {
 		self::$instance = self::$instance ?? new self;

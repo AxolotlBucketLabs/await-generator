@@ -22,7 +22,6 @@ declare(strict_types=1);
 
 namespace SOFe\AwaitGenerator;
 
-use AssertionError;
 use Generator;
 use Throwable;
 
@@ -35,10 +34,10 @@ class GeneratorUtil{
 	 *
 	 * @template T
 	 * @phpstan-param T $ret
-	 * @phpstan-return Generator<never, never, never, T>
+	 * @phpstan-return Generator<int, null, mixed, T>
 	 */
 	public static function empty($ret = null) : Generator{
-		false && yield;
+		yield from [];
 		return $ret;
 	}
 
@@ -52,11 +51,11 @@ class GeneratorUtil{
 	 * @throws Throwable
 	 *
 	 * @phpstan-param T $throwable
-	 * @phpstan-return Generator<never, never, never, never>
+	 * @phpstan-return Generator<int, null, mixed, never>
 	 * @throws T
 	 */
 	public static function throw(Throwable $throwable) : Generator{
-		false && yield;
+		yield from [];
 		throw $throwable;
 	}
 
@@ -66,10 +65,11 @@ class GeneratorUtil{
 	 * Since await-generator does not maintain a runtime,
 	 * calling `Await::g2c(GeneratorUtil::pending())` does not leak memory.
 	 *
-	 * @phpstan-return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, never>
+	 * @phpstan-return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, mixed>
 	 */
 	public static function pending() : Generator{
-		yield from Await::promise(function() : void{});
-		throw new AssertionError("this line is unreachable");
+		yield Await::RESOLVE;
+		yield Await::REJECT;
+		yield Await::ONCE;
 	}
 }

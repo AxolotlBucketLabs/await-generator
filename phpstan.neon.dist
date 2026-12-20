@@ -1,8 +1,4 @@
-includes:
-	- phpstan-ignore.neon
 parameters:
-	level: 5
-	ignoreErrors:
-		- "#^(Left|Right) side of && is always false\\.$#"
+	level: max
 	paths:
 		- await-generator/src

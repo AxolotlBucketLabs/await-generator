@@ -22,7 +22,6 @@ declare(strict_types=1);
 
 namespace SOFe\AwaitGenerator;
 
-use AssertionError;
 use Closure;
 use Generator;
 use RuntimeException;
@@ -58,7 +57,7 @@ final class Mutex{
 	}
 
 	/**
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, void>
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, void>
 	 */
 	public function acquire() : Generator{
 		if(!$this->acquired){
@@ -67,13 +66,14 @@ final class Mutex{
 			return;
 		}
 
-		$this->queue[] = yield Await::RESOLVE;
+		$next = yield Await::RESOLVE;
+		if(!$next instanceof Closure){
+			throw new AwaitException("Mutex acquire callback was not a closure");
+		}
+		$this->queue[] = $next;
 
 		yield Await::ONCE;
 
-		if(!$this->acquired) {
-			throw new AssertionError("Mutex->acquired should remain true if queue is nonempty");
-		}
 	}
 
 	public function release() : void{
@@ -99,8 +99,8 @@ final class Mutex{
 
 	/**
 	 * @template T
-	 * @param Closure(): Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, T> $generatorClosure
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, T>
+	 * @param Closure(): Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, T> $generatorClosure
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, T>
 	 */
 	public function runClosure(Closure $generatorClosure) : Generator{
 		return yield from $this->run($generatorClosure());
@@ -108,8 +108,8 @@ final class Mutex{
 
 	/**
 	 * @template T
-	 * @param Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, T> $generator
-	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator, mixed, T>
+	 * @param Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, T> $generator
+	 * @return Generator<mixed, Await::RESOLVE|null|Await::RESOLVE_MULTI|Await::REJECT|Await::ONCE|Await::ALL|Await::RACE|Generator<mixed, mixed, mixed, mixed>, mixed, T>
 	 */
 	public function run(Generator $generator) : Generator{
 		yield from $this->acquire();

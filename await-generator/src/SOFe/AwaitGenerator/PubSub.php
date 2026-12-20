@@ -23,14 +23,16 @@ declare(strict_types=1);
 namespace SOFe\AwaitGenerator;
 
 use RuntimeException;
+use function array_shift;
 
 /**
  * A pubsub allows coroutines to publish a message that is received by all subscribres.
  * @template T
  */
 final class PubSub{
-	/** @var Channel<T>[] */
+	/** @var array<int, array{queue: list<T>, receiver: (callable(T): void)|null}> */
 	private array $subscribers = [];
+	private int $nextSubscriberId = 0;
 
 	/**
 	 * If a subscriber is lagging for more than $maxLag items behind,
@@ -49,9 +51,18 @@ final class PubSub{
 	 * @phpstan-param T $item
 	 */
 	public function publish($item) : void{
-		foreach($this->subscribers as $subscriber) {
-			$subscriber->sendWithoutWait($item);
-			if($this->maxLag !== null && $subscriber->getSendQueueSize() > $this->maxLag) {
+		foreach(array_keys($this->subscribers) as $id) {
+			if(!array_key_exists($id, $this->subscribers)){
+				continue;
+			}
+			if($this->subscribers[$id]["receiver"] !== null){
+				$receiver = $this->subscribers[$id]["receiver"];
+				$this->subscribers[$id]["receiver"] = null;
+				$receiver($item);
+				continue;
+			}
+			$this->subscribers[$id]["queue"][] = $item;
+			if($this->maxLag !== null && count($this->subscribers[$id]["queue"]) > $this->maxLag) {
 				throw new RuntimeException("A subscriber has been lagging for $this->maxLag items. Forgot to call \$traverser->interrupt()?");
 			}
 		}
@@ -82,18 +93,25 @@ final class PubSub{
 	 * @return Traverser<T>
 	 */
 	public function subscribe() : Traverser{
-		$channel = new Channel;
-
-		return Traverser::fromClosure(function() use($channel){
+		return Traverser::fromClosure(function(){
+			$id = $this->nextSubscriberId++;
+			$this->subscribers[$id] = ["queue" => [], "receiver" => null];
 			try{
-				$this->subscribers[spl_object_id($channel)] = $channel;
-
 				while(true) {
-					$item = yield from $channel->receive();
+					$item = yield from Await::promise(function($resolve) use($id){
+						$subscriber = &$this->subscribers[$id];
+						if(count($subscriber["queue"]) > 0){
+							$item = $subscriber["queue"][0];
+							array_shift($subscriber["queue"]);
+							$resolve($item);
+						}else{
+							$subscriber["receiver"] = $resolve;
+						}
+					});
 					yield $item => Traverser::VALUE;
 				}
 			}finally{
-				unset($this->subscribers[spl_object_id($channel)]);
+				unset($this->subscribers[$id]);
 			}
 		});
 	}
