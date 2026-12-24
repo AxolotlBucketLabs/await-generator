@@ -1,6 +1,10 @@
 Changelog
 ===
 
+## 3.6.4
+- Keep exception matching shadeable across virion builds.
+- Enforce PHPStan `max` and build the virion with DevTools `@latest`.
+
 ## 3.6.2
 - Fixed cleanup of losing promises in `Await::safeRace()`.
 - Fixed channel queue ordering when pending operations are removed.
